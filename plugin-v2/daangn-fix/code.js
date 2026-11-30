@@ -87,8 +87,29 @@ const FIX = [
     '운영 중인 서비스를 바꿔도 동작이 같다는 근거를 남기려고,\n5개 프로젝트에 테스트 2,413개를 작성했습니다.'],
 ];
 
+// 이력서 파일(HgErN8…): A&I 사용자 수 줄을 포트폴리오와 같은 기준으로 (11-29 사용자 답: 운영진 제외 11명)
+const R_OLD = '과제·채점 플랫폼을 2026 시즌 15명(저 제외), 2025 시즌 8명이 사용했습니다.';
+const R_NEW = '과제·채점 플랫폼을 2026 시즌 15명(학생 11명), 2025 시즌 8명이 사용했습니다.';
+async function fixResume() {
+  const k1 = await figma.getNodeByIdAsync('507:19'), k2 = await figma.getNodeByIdAsync('507:144');
+  const t = await figma.getNodeByIdAsync('507:279');
+  let msg;
+  if (t && t.characters === R_NEW) msg = '이미 반영';
+  else if (t && t.characters === R_OLD) {
+    await loadNodeFonts(t);
+    const a = R_OLD.indexOf('2026 시즌 15명') + '2026 시즌 15명'.length;
+    t.deleteCharacters(a, a + '(저 제외)'.length); t.insertCharacters(a, '(학생 11명)', 'BEFORE');
+    msg = '사용자 수 줄 수정';
+  } else msg = '사용자 수 줄을 손으로 고쳐 건너뜀';
+  const page = k1.parent;
+  await rebuildPdfPage('PDF · 당근 이력서', [k1, k2], 1223); await figma.setCurrentPageAsync(page);
+  figma.closePlugin('완료(이력서): ' + msg + ' · PDF · 당근 이력서 갱신');
+}
+
 (async () => {
   try {
+    const r1 = await figma.getNodeByIdAsync('507:19');
+    if (r1 && r1.name === 'daangn_resume_01') return await fixResume();
     const page = figma.root.children.find(p => p.id === '144:2'); if (!page) throw new Error('이 파일은 대상이 아닙니다');
     await figma.setCurrentPageAsync(page);
     const sec = page.children.find(c => c.name === '당근 · 포트폴리오'); if (!sec) throw new Error('당근 · 포트폴리오 섹션이 없습니다');
