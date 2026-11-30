@@ -186,11 +186,74 @@ async function applyPortfolio() {
   return '강남언니 포트폴리오: ' + rep.join(' · ');
 }
 
+
+// ── 모든 사본 문장 고치기 (11-30 사용자: "525번 판정" 같은 AI 같은 문장 빼기, 모든 사본) ──
+// 파일의 모든 페이지에서 글자가 정확히 같은 텍스트만 바꿉니다. 강조(==)는 그 텍스트에 원래 있던 강조 구간의 색·형광펜을 그대로 씁니다.
+const FIXALL = [
+  [['설정과 필터에 흩어진 141개 API 경로의 권한 규칙을 Gateway로 모으고,\n권한이 걸린 105개 경로의 판정이 옮기기 전과 같은지 테스트로 확인했습니다.',
+    '흩어진 141개 API 경로의 권한 규칙을 Gateway 한 목록으로 옮기고,\n옮기기 전후 525번 판정(105개 경로×5가지 사용자)이 같은지 확인했습니다.'],
+   '설정과 필터에 흩어져 있던 **141개** API 경로의 권한 규칙을 Gateway로 모으고,\n옮긴 뒤에도 권한이 ==전과 똑같이 동작하는지== 테스트로 확인했습니다.'],
+  [['옮기기 전후 판정이 같습니다'], '옮긴 뒤에도 결과가 같았습니다'],
+  [['권한이 걸린 105개 경로를 5가지 사용자로 요청한 525번의 판정이\n옮기기 전과 모두 같았습니다.\n테스트를 늘리다 로그 마스킹에서 빠진 비밀번호 필드도 찾아 고쳤습니다.'],
+   '권한이 걸린 105개 경로를 사용자 종류 5가지로 모두 요청해 보니,\n옮기기 전과 ==결과가 하나도 다르지 않았습니다==.\n테스트를 늘리다 로그 마스킹에서 빠진 비밀번호 필드도 찾아 고쳤습니다.'],
+];
+async function setKeepAccent(t, md) {
+  await loadNodeFonts(t); await figma.loadFontAsync(P('Bold'));
+  const segs = t.getStyledTextSegments(['fontName', 'fills', 'textDecoration', 'textDecorationColor', 'textDecorationThickness', 'textDecorationOffset', 'textDecorationSkipInk']);
+  const base = segs[0], same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const acc = segs.find(s => s.fontName.style === 'Bold' && !same(s.fills, base.fills)) || null;
+  const { out, ranges } = parse(md); t.characters = out;
+  t.setRangeFontName(0, out.length, base.fontName); t.setRangeFills(0, out.length, base.fills); t.setRangeTextDecoration(0, out.length, 'NONE');
+  for (const r of ranges) {
+    t.setRangeFontName(r.st, r.en, P('Bold'));
+    if (r.kind !== '==' || !acc) continue;
+    t.setRangeFills(r.st, r.en, acc.fills);
+    if (acc.textDecoration === 'UNDERLINE') {
+      t.setRangeTextDecoration(r.st, r.en, 'UNDERLINE');
+      if (acc.textDecorationColor) t.setRangeTextDecorationColor(r.st, r.en, acc.textDecorationColor);
+      if (acc.textDecorationThickness) t.setRangeTextDecorationThickness(r.st, r.en, acc.textDecorationThickness);
+      if (acc.textDecorationOffset) t.setRangeTextDecorationOffset(r.st, r.en, acc.textDecorationOffset);
+      t.setRangeTextDecorationSkipInk(r.st, r.en, acc.textDecorationSkipInk);
+    }
+  }
+}
+async function fixAll() {
+  const byPage = []; let n = 0;
+  for (const pg of figma.root.children) {
+    await pg.loadAsync(); let k = 0;
+    for (const t of pg.findAllWithCriteria({ types: ['TEXT'] })) {
+      const hit = FIXALL.find(([olds]) => olds.includes(t.characters)); if (!hit) continue;
+      await setKeepAccent(t, hit[1]); k++;
+    }
+    if (k) { byPage.push(pg.name + ' ' + k); n += k; }
+  }
+  return n ? '문장 고침 ' + n + '곳(' + byPage.join(', ') + ')' : '고칠 문장 없음';
+}
+// 회사별 사본이 바뀌었으니 PDF 탭을 다시 만듦 (강남언니 탭은 아래에서 따로)
+const COPIES = [['kakao_resume', '카카오 · 포트폴리오', '카카오모빌리티'], ['naver_resume', '네이버웹툰 · 포트폴리오', '네이버웹툰'], ['daangn_resume', '당근 · 포트폴리오', '당근']];
+async function refreshPdf(isResume) {
+  const page = figma.root.children.find(p => p.id === (isResume ? '375:4' : '144:2')); await figma.setCurrentPageAsync(page);
+  const done = [];
+  for (const [r, sec, label] of COPIES) {
+    if (isResume) {
+      const a = page.children.find(c => c.name === r + '_01'), b = page.children.find(c => c.name === r + '_02'); if (!a || !b) continue;
+      await rebuildPdfPage('PDF · ' + label + ' 이력서', [a, b], 1223, r); done.push(label);
+    } else {
+      const s = page.children.find(c => c.name === sec); if (!s) continue;
+      const ordered = s.children.filter(f => /^Portfolio \d\d · /.test(f.name)).sort((x, y) => x.name.localeCompare(y.name));
+      await rebuildPdfPage('PDF · ' + label + ' 포트폴리오', ordered, 1000); done.push(label);
+    }
+  }
+  return 'PDF 탭 갱신(' + done.join('·') + ')';
+}
+
 async function main() {
   const ids = figma.root.children.map(p => p.id);
-  if (ids.includes('375:4')) return await applyResume();
-  if (ids.includes('144:2')) return await applyPortfolio();
-  throw new Error('이 파일은 대상이 아닙니다 (이력서 파일 또는 포트폴리오 파일에서 실행해 주세요)');
+  const isResume = ids.includes('375:4');
+  if (!isResume && !ids.includes('144:2')) throw new Error('이 파일은 대상이 아닙니다 (이력서 파일 또는 포트폴리오 파일에서 실행해 주세요)');
+  const f = await fixAll(), pdf = await refreshPdf(isResume);
+  const g = isResume ? await applyResume() : await applyPortfolio();
+  return f + ' · ' + pdf + ' · ' + g;
 }
 if (!DRY) (async () => {
   try { figma.closePlugin('완료: ' + await main()); }
