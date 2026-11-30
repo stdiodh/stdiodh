@@ -19,24 +19,36 @@ const BR = { r1: "daangn_resume_01", text: { r: 0xB9 / 255, g: 0x39 / 255, b: 0x
 const near = (c, h) => Math.abs(c.r - h.r) < 0.01 && Math.abs(c.g - h.g) < 0.01 && Math.abs(c.b - h.b) < 0.01;
 const isAccent = c => near(c, OR) || near(c, BR.text);
 const solidAccent = fills => Array.isArray(fills) && fills.some(f => f.type === 'SOLID' && isAccent(f.color));
+function markRange(t, a, b, fs) {
+  t.setRangeTextDecorationColor(a, b, { value: { type: 'SOLID', color: BR.mark } });
+  t.setRangeTextDecorationThickness(a, b, { unit: 'PIXELS', value: Math.round(fs * 0.4) });
+  t.setRangeTextDecorationOffset(a, b, { unit: 'PIXELS', value: -Math.round(fs * 0.26) });
+  t.setRangeTextDecorationSkipInk(a, b, false);
+}
+// orange underlines left by earlier runs -> the same highlighter
+async function linesToMarks(root) {
+  let n = 0;
+  for (const t of root.findAll(x => x.type === 'TEXT')) {
+    const segs = t.getStyledTextSegments(['textDecoration', 'textDecorationColor', 'hyperlink', 'fontSize'])
+      .filter(s => s.textDecoration === 'UNDERLINE' && !s.hyperlink && s.textDecorationColor && s.textDecorationColor.value && s.textDecorationColor.value.color && near(s.textDecorationColor.value.color, BR.line));
+    if (!segs.length) continue;
+    await loadNodeFonts(t);
+    for (const s of segs) { markRange(t, s.start, s.end, s.fontSize); n++; }
+  }
+  return n;
+}
 // accent text -> navy; accent text that is not a link also gets a yellow highlighter behind it
 async function brandText(t) {
   const segs = t.getStyledTextSegments(['fills', 'hyperlink', 'fontSize']).filter(s => solidAccent(s.fills));
   if (!segs.length) return 0;
   for (const s of segs) t.setRangeFills(s.start, s.end, [{ type: 'SOLID', color: BR.text }]);   // color needs no font
-  // short phrases get a highlighter; a long sentence gets a thin yellow underline so two lines don't read as a block
-  const short = s => s.characters.replace(/\s/g, '').length <= 18;
+  // every accent gets the same highlighter (11-30 user: the thin orange underline strains the eyes)
   const marks = segs.filter(s => !s.hyperlink && s.characters.trim());
   if (!marks.length) return segs.length;
   await loadNodeFonts(t);   // decoration needs the node's fonts
   for (const s of marks) {
-    const th = short(s) ? Math.round(s.fontSize * 0.4) : Math.max(2, Math.round(s.fontSize * 0.16));
-    const off = short(s) ? -Math.round(s.fontSize * 0.26) : 2;
     t.setRangeTextDecoration(s.start, s.end, 'UNDERLINE');
-    t.setRangeTextDecorationColor(s.start, s.end, { value: { type: 'SOLID', color: short(s) ? BR.mark : BR.line } });
-    t.setRangeTextDecorationThickness(s.start, s.end, { unit: 'PIXELS', value: th });
-    t.setRangeTextDecorationOffset(s.start, s.end, { unit: 'PIXELS', value: off });
-    t.setRangeTextDecorationSkipInk(s.start, s.end, false);
+    markRange(t, s.start, s.end, s.fontSize);
   }
   return segs.length;
 }

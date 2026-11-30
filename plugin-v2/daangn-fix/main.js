@@ -24,8 +24,10 @@ const FIX = [
   // 07 운영 봇: 급한 표현 빼고, 운영 상황(1주일마다 과제)을 사실대로
   ['273:591', '마감 직전이 가장 급했습니다', '채점 오류는 주로 학생 제보로 알았습니다'],
   ['273:593',
-    '과제 마감 직전에 채점 대기가 길어지거나 타임아웃이 나면,\n어느 과제에서 무엇이 막혔는지 빨리 찾아야 했습니다.',
-    '과제는 1주일마다 올라갑니다. 마감 직전에 채점 대기가 길어지거나\n타임아웃이 났다는 제보가 오면, **어느 과제의 어느 단계에서 막혔는지** 찾기 어려웠습니다.'],
+    ['과제 마감 직전에 채점 대기가 길어지거나 타임아웃이 나면,\n어느 과제에서 무엇이 막혔는지 빨리 찾아야 했습니다.',
+     '과제는 1주일마다 올라갑니다. 마감 직전에 채점 대기가 길어지거나\n타임아웃이 났다는 제보가 오면, 어느 과제의 어느 단계에서 막혔는지 찾기 어려웠습니다.'],
+    // 11-30: 둘째 줄이 넘쳐 '다.'만 셋째 줄로 내려가 줄을 나눔
+    '과제는 1주일마다 올라갑니다. 마감 직전에 채점 대기가 길어지거나\n타임아웃이 났다는 제보가 오면,\n**어느 과제의 어느 단계에서 막혔는지** 찾기 어려웠습니다.'],
   // 01 표지·03 A&I: 운영 기간과 사용자 수 (11-29 사용자 답: 2023년 시작·지금도 운영, 4월~이듬해 1월, 운영진 제외 11명)
   ['273:223', '과제·채점 플랫폼 · 2026 시즌 사용자 15명 · 서버 하나를 서비스 5개로', '과제·채점 플랫폼 · 2026 시즌 학생 11명 · 서버 하나를 서비스 5개로'],
   ['273:299',
@@ -67,12 +69,13 @@ async function fixResume() {
       const t = await figma.getNodeByIdAsync(id);
       if (!t || t.type !== 'TEXT' || !sec.findOne(n => n.id === id)) { skipped.push(id); continue; }
       if (t.characters === parse(newMd).out) { already.push(id); continue; }
-      if (t.characters !== oldText) { skipped.push(t.characters.split('\n')[0].slice(0, 16)); continue; }
+      if (![].concat(oldText).includes(t.characters)) { skipped.push(t.characters.split('\n')[0].slice(0, 16)); continue; }
       await richKeep(t, newMd); t.setRangeTextDecoration(0, t.characters.length, 'NONE'); await brandText(t); changed++;
     }
+    const marked = await linesToMarks(sec);
     const ordered = sec.children.filter(f => /^Portfolio \d\d · /.test(f.name)).sort((x, y) => x.name.localeCompare(y.name));
     await rebuildPdfPage('PDF · 당근 포트폴리오', ordered, 1000); await figma.setCurrentPageAsync(page);
-    figma.closePlugin('완료: ' + changed + '곳 수정' + (already.length ? ' · 이미 반영 ' + already.length : '') + (skipped.length ? ' · 손으로 고쳐 건너뜀: ' + skipped.join(', ') : '') + ' · PDF · 당근 포트폴리오 갱신');
+    figma.closePlugin('완료: ' + changed + '곳 수정' + (already.length ? ' · 이미 반영 ' + already.length : '') + (skipped.length ? ' · 손으로 고쳐 건너뜀: ' + skipped.join(', ') : '') + (marked ? ' · 주황 밑줄 ' + marked + '곳 형광펜으로' : '') + ' · PDF · 당근 포트폴리오 갱신');
   } catch (e) {
     figma.closePlugin('실패: ' + (e && e.message ? e.message : String(e)));
   }

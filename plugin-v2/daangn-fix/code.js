@@ -19,24 +19,36 @@ const BR = { r1: "daangn_resume_01", text: { r: 0xB9 / 255, g: 0x39 / 255, b: 0x
 const near = (c, h) => Math.abs(c.r - h.r) < 0.01 && Math.abs(c.g - h.g) < 0.01 && Math.abs(c.b - h.b) < 0.01;
 const isAccent = c => near(c, OR) || near(c, BR.text);
 const solidAccent = fills => Array.isArray(fills) && fills.some(f => f.type === 'SOLID' && isAccent(f.color));
+function markRange(t, a, b, fs) {
+  t.setRangeTextDecorationColor(a, b, { value: { type: 'SOLID', color: BR.mark } });
+  t.setRangeTextDecorationThickness(a, b, { unit: 'PIXELS', value: Math.round(fs * 0.4) });
+  t.setRangeTextDecorationOffset(a, b, { unit: 'PIXELS', value: -Math.round(fs * 0.26) });
+  t.setRangeTextDecorationSkipInk(a, b, false);
+}
+// orange underlines left by earlier runs -> the same highlighter
+async function linesToMarks(root) {
+  let n = 0;
+  for (const t of root.findAll(x => x.type === 'TEXT')) {
+    const segs = t.getStyledTextSegments(['textDecoration', 'textDecorationColor', 'hyperlink', 'fontSize'])
+      .filter(s => s.textDecoration === 'UNDERLINE' && !s.hyperlink && s.textDecorationColor && s.textDecorationColor.value && s.textDecorationColor.value.color && near(s.textDecorationColor.value.color, BR.line));
+    if (!segs.length) continue;
+    await loadNodeFonts(t);
+    for (const s of segs) { markRange(t, s.start, s.end, s.fontSize); n++; }
+  }
+  return n;
+}
 // accent text -> navy; accent text that is not a link also gets a yellow highlighter behind it
 async function brandText(t) {
   const segs = t.getStyledTextSegments(['fills', 'hyperlink', 'fontSize']).filter(s => solidAccent(s.fills));
   if (!segs.length) return 0;
   for (const s of segs) t.setRangeFills(s.start, s.end, [{ type: 'SOLID', color: BR.text }]);   // color needs no font
-  // short phrases get a highlighter; a long sentence gets a thin yellow underline so two lines don't read as a block
-  const short = s => s.characters.replace(/\s/g, '').length <= 18;
+  // every accent gets the same highlighter (11-30 user: the thin orange underline strains the eyes)
   const marks = segs.filter(s => !s.hyperlink && s.characters.trim());
   if (!marks.length) return segs.length;
   await loadNodeFonts(t);   // decoration needs the node's fonts
   for (const s of marks) {
-    const th = short(s) ? Math.round(s.fontSize * 0.4) : Math.max(2, Math.round(s.fontSize * 0.16));
-    const off = short(s) ? -Math.round(s.fontSize * 0.26) : 2;
     t.setRangeTextDecoration(s.start, s.end, 'UNDERLINE');
-    t.setRangeTextDecorationColor(s.start, s.end, { value: { type: 'SOLID', color: short(s) ? BR.mark : BR.line } });
-    t.setRangeTextDecorationThickness(s.start, s.end, { unit: 'PIXELS', value: th });
-    t.setRangeTextDecorationOffset(s.start, s.end, { unit: 'PIXELS', value: off });
-    t.setRangeTextDecorationSkipInk(s.start, s.end, false);
+    markRange(t, s.start, s.end, s.fontSize);
   }
   return segs.length;
 }
@@ -75,8 +87,10 @@ const FIX = [
   // 07 운영 봇: 급한 표현 빼고, 운영 상황(1주일마다 과제)을 사실대로
   ['273:591', '마감 직전이 가장 급했습니다', '채점 오류는 주로 학생 제보로 알았습니다'],
   ['273:593',
-    '과제 마감 직전에 채점 대기가 길어지거나 타임아웃이 나면,\n어느 과제에서 무엇이 막혔는지 빨리 찾아야 했습니다.',
-    '과제는 1주일마다 올라갑니다. 마감 직전에 채점 대기가 길어지거나\n타임아웃이 났다는 제보가 오면, **어느 과제의 어느 단계에서 막혔는지** 찾기 어려웠습니다.'],
+    ['과제 마감 직전에 채점 대기가 길어지거나 타임아웃이 나면,\n어느 과제에서 무엇이 막혔는지 빨리 찾아야 했습니다.',
+     '과제는 1주일마다 올라갑니다. 마감 직전에 채점 대기가 길어지거나\n타임아웃이 났다는 제보가 오면, 어느 과제의 어느 단계에서 막혔는지 찾기 어려웠습니다.'],
+    // 11-30: 둘째 줄이 넘쳐 '다.'만 셋째 줄로 내려가 줄을 나눔
+    '과제는 1주일마다 올라갑니다. 마감 직전에 채점 대기가 길어지거나\n타임아웃이 났다는 제보가 오면,\n**어느 과제의 어느 단계에서 막혔는지** 찾기 어려웠습니다.'],
   // 01 표지·03 A&I: 운영 기간과 사용자 수 (11-29 사용자 답: 2023년 시작·지금도 운영, 4월~이듬해 1월, 운영진 제외 11명)
   ['273:223', '과제·채점 플랫폼 · 2026 시즌 사용자 15명 · 서버 하나를 서비스 5개로', '과제·채점 플랫폼 · 2026 시즌 학생 11명 · 서버 하나를 서비스 5개로'],
   ['273:299',
@@ -118,12 +132,13 @@ async function fixResume() {
       const t = await figma.getNodeByIdAsync(id);
       if (!t || t.type !== 'TEXT' || !sec.findOne(n => n.id === id)) { skipped.push(id); continue; }
       if (t.characters === parse(newMd).out) { already.push(id); continue; }
-      if (t.characters !== oldText) { skipped.push(t.characters.split('\n')[0].slice(0, 16)); continue; }
+      if (![].concat(oldText).includes(t.characters)) { skipped.push(t.characters.split('\n')[0].slice(0, 16)); continue; }
       await richKeep(t, newMd); t.setRangeTextDecoration(0, t.characters.length, 'NONE'); await brandText(t); changed++;
     }
+    const marked = await linesToMarks(sec);
     const ordered = sec.children.filter(f => /^Portfolio \d\d · /.test(f.name)).sort((x, y) => x.name.localeCompare(y.name));
     await rebuildPdfPage('PDF · 당근 포트폴리오', ordered, 1000); await figma.setCurrentPageAsync(page);
-    figma.closePlugin('완료: ' + changed + '곳 수정' + (already.length ? ' · 이미 반영 ' + already.length : '') + (skipped.length ? ' · 손으로 고쳐 건너뜀: ' + skipped.join(', ') : '') + ' · PDF · 당근 포트폴리오 갱신');
+    figma.closePlugin('완료: ' + changed + '곳 수정' + (already.length ? ' · 이미 반영 ' + already.length : '') + (skipped.length ? ' · 손으로 고쳐 건너뜀: ' + skipped.join(', ') : '') + (marked ? ' · 주황 밑줄 ' + marked + '곳 형광펜으로' : '') + ' · PDF · 당근 포트폴리오 갱신');
   } catch (e) {
     figma.closePlugin('실패: ' + (e && e.message ? e.message : String(e)));
   }
